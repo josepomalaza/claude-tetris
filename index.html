@@ -47,6 +47,27 @@
       <div class="overlay-box">
         <p id="overlay-title">GAME OVER</p>
         <p id="overlay-score"></p>
+
+        <!-- ---- Records ---- -->
+        <div id="records-panel" class="records-panel is-hidden">
+          <p id="new-record-msg" class="new-record-msg is-hidden"></p>
+          <form id="record-form" class="record-form is-hidden">
+            <input id="record-name" type="text" maxlength="12" value="Jugador" autocomplete="off" aria-label="Nombre del jugador" />
+            <button type="submit" id="record-save-btn">Guardar</button>
+          </form>
+          <span class="label">MEJORES PUNTUACIONES</span>
+          <table class="records-table">
+            <thead>
+              <tr><th>#</th><th>Nombre</th><th>Puntos</th><th>Líneas</th><th>Nivel</th></tr>
+            </thead>
+            <tbody id="records-body"></tbody>
+          </table>
+          <p id="records-stats" class="records-stats"></p>
+          <button id="reset-records-btn" class="link-btn" type="button">Borrar records</button>
+        </div>
+        <button id="start-btn" class="is-hidden">Jugar</button>
+        <!-- ---- /Records ---- -->
+
         <button id="restart-btn">Reiniciar</button>
       </div>
     </div>

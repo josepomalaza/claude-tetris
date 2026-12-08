@@ -22,6 +22,7 @@ Implementación del clásico **Tetris** en JavaScript vanilla, usando HTML5 Canv
     - [2. `style.css`](#2-stylecss)
     - [3. `game.js`](#3-gamejs)
     - [Flujo del juego](#flujo-del-juego)
+  - [Tabla de records](#tabla-de-records)
   - [Tecnologías](#tecnologías)
   - [Estructura del proyecto](#estructura-del-proyecto)
   - [Personalización](#personalización)
@@ -42,6 +43,8 @@ Es una versión jugable del Tetris clásico con todas las mecánicas que esperar
 - **Sistema de puntuación** clásico de Tetris (100 / 300 / 500 / 800 multiplicado por nivel).
 - **Niveles** que aumentan cada 10 líneas y aceleran la caída.
 - **Pausa** y **Game Over** con opción de reinicio.
+- **Pantalla de inicio** con botón **Jugar**: la partida no empieza hasta pulsarlo.
+- **Tabla de records local**: Top 5 puntuaciones guardadas en `localStorage` con nombre del jugador, mejor combo y máximo de líneas.
 
 ---
 
@@ -98,7 +101,7 @@ Define la estructura visual:
 
 - Un `<canvas id="board">` de **300 × 600** píxeles donde se renderiza el tablero.
 - Un panel lateral con `SCORE`, `LINES`, `LEVEL`, vista de la siguiente pieza y la lista de controles.
-- Un overlay para los estados **PAUSA** y **GAME OVER**.
+- Un overlay para la pantalla de inicio y los estados **PAUSA** y **GAME OVER**, con la tabla de records.
 
 ### 2. `style.css`
 
@@ -137,6 +140,19 @@ init()
 ```
 
 Cuando una pieza recién generada ya colisiona al aparecer (`spawn`), se dispara `endGame()` y se muestra el overlay de **Game Over**.
+
+---
+
+## Tabla de records
+
+Las mejores puntuaciones se guardan en el navegador (`localStorage`, clave `tetris-records`), así que se conservan entre recargas:
+
+- **Top 5** puntuaciones con nombre, puntos, líneas y nivel. Se muestran en la pantalla de inicio y en el overlay de **Game Over**.
+- Si tu puntuación entra en el top, al terminar aparece un aviso y un campo de texto para escribir tu nombre (máx. 12 caracteres). Pulsa **Guardar** o `Enter`; la fila nueva queda resaltada.
+- También se guardan el **mejor combo** (piezas seguidas que limpian al menos una línea) y el **máximo de líneas** en una partida; se actualizan siempre al terminar, entres o no en el top.
+- El botón **Borrar records** elimina la tabla y las estadísticas (pide confirmación).
+
+> Si el navegador bloquea `localStorage` (por ejemplo en modo privado o al abrir el archivo con `file://` en algunos navegadores), el juego funciona igual, pero los records solo duran mientras la página esté abierta.
 
 ---
 
