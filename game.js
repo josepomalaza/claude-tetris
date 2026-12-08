@@ -13,6 +13,7 @@ const COLORS = [
   '#e57373', // Z - red
   '#7986cb', // J - indigo
   '#ffb74d', // L - orange
+  '#90a4ae', // 8 - tuerca (challenge piece)
 ];
 
 const PIECES = [
@@ -156,20 +157,160 @@ function updateHUD() {
   levelEl.textContent = level;
 }
 
-function drawBlock(context, x, y, colorIndex, size, alpha) {
-  if (!colorIndex) return;
-  const color = COLORS[colorIndex];
-  context.globalAlpha = alpha ?? 1;
+// ---- Skins ----
+// Each skin: colors (index 0 null, 1-7 standard pieces, 8 = tuerca challenge piece),
+// boardBg, gridColor and its own block draw function. drawBlock() dispatches to it.
+
+function retroBlock(context, px, py, size, color) {
   context.fillStyle = color;
-  context.fillRect(x * size + 1, y * size + 1, size - 2, size - 2);
+  context.fillRect(px + 1, py + 1, size - 2, size - 2);
   // highlight
   context.fillStyle = 'rgba(255,255,255,0.12)';
-  context.fillRect(x * size + 1, y * size + 1, size - 2, 4);
-  context.globalAlpha = 1;
+  context.fillRect(px + 1, py + 1, size - 2, 4);
+}
+
+function neonBlock(context, px, py, size, color, alpha) {
+  // ghost (alpha < 1) has no glow so it stays faint
+  context.shadowColor = color;
+  context.shadowBlur = alpha < 1 ? 0 : 12;
+  context.fillStyle = color;
+  context.fillRect(px + 2, py + 2, size - 4, size - 4);
+  context.shadowBlur = 0;
+  // dark core for a "neon tube" look
+  context.fillStyle = 'rgba(0,0,0,0.45)';
+  context.fillRect(px + 6, py + 6, size - 12, size - 12);
+}
+
+function roundRectPath(context, x, y, w, h, r) {
+  context.beginPath();
+  context.moveTo(x + r, y);
+  context.lineTo(x + w - r, y);
+  context.quadraticCurveTo(x + w, y, x + w, y + r);
+  context.lineTo(x + w, y + h - r);
+  context.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  context.lineTo(x + r, y + h);
+  context.quadraticCurveTo(x, y + h, x, y + h - r);
+  context.lineTo(x, y + r);
+  context.quadraticCurveTo(x, y, x + r, y);
+  context.closePath();
+}
+
+function pastelBlock(context, px, py, size, color) {
+  const r = Math.max(2, Math.floor(size / 5));
+  roundRectPath(context, px + 2, py + 2, size - 4, size - 4, r);
+  context.fillStyle = color;
+  context.fill();
+  context.lineWidth = 1.5;
+  context.strokeStyle = 'rgba(255,255,255,0.45)';
+  context.stroke();
+}
+
+function pixelBlock(context, px, py, size, color) {
+  const p = Math.max(1, Math.floor(size / 6)); // texture pixel size (5px at 30px blocks)
+  context.fillStyle = color;
+  context.fillRect(px, py, size, size);
+  // highlight: top and left edges
+  context.fillStyle = 'rgba(255,255,255,0.35)';
+  context.fillRect(px, py, size - p, p);
+  context.fillRect(px, py + p, p, size - 2 * p);
+  // shadow: bottom and right edges
+  context.fillStyle = 'rgba(0,0,0,0.35)';
+  context.fillRect(px + p, py + size - p, size - p, p);
+  context.fillRect(px + size - p, py, p, size - p);
+  // inner texture pixels
+  context.fillStyle = 'rgba(255,255,255,0.25)';
+  context.fillRect(px + 2 * p, py + 2 * p, p, p);
+  context.fillStyle = 'rgba(0,0,0,0.2)';
+  context.fillRect(px + 3 * p, py + 3 * p, p, p);
+  context.fillRect(px + 4 * p, py + 2 * p, p, p);
+}
+
+const SKINS = {
+  retro: {
+    colors: COLORS,
+    boardBg: '#1a1a25',
+    gridColor: '#22222e',
+    drawBlock: retroBlock,
+  },
+  neon: {
+    colors: [null, '#00f0ff', '#fff200', '#ff00ff', '#39ff14', '#ff073a', '#3d5afe', '#ff9100', '#e0e0ff'],
+    boardBg: '#000000',
+    gridColor: '#0d0d1a',
+    drawBlock: neonBlock,
+  },
+  pastel: {
+    colors: [null, '#a8e6ef', '#fff1a8', '#d7b8f3', '#b8e6c1', '#f7b7b7', '#b8c4f3', '#ffd3a8', '#d6d6e0'],
+    boardBg: '#2a2735',
+    gridColor: '#353142',
+    drawBlock: pastelBlock,
+  },
+  pixel: {
+    colors: [null, '#3cbcfc', '#f8d878', '#b853f8', '#58d854', '#f83800', '#0058f8', '#fca044', '#bcbcbc'],
+    boardBg: '#101018',
+    gridColor: '#1c1c28',
+    drawBlock: pixelBlock,
+  },
+};
+
+const SKIN_STORAGE_KEY = 'tetris-skin';
+const skinSelect = document.getElementById('skin-select');
+let activeSkin = SKINS.retro;
+
+function isSkinName(name) {
+  return Object.prototype.hasOwnProperty.call(SKINS, name);
+}
+
+function loadSkinName() {
+  try {
+    const saved = localStorage.getItem(SKIN_STORAGE_KEY);
+    return isSkinName(saved) ? saved : 'retro';
+  } catch (err) {
+    return 'retro';
+  }
+}
+
+function applySkin(name) {
+  if (!isSkinName(name)) name = 'retro';
+  activeSkin = SKINS[name];
+  skinSelect.value = name;
+  document.body.dataset.skin = name;
+  try { localStorage.setItem(SKIN_STORAGE_KEY, name); } catch (err) { /* storage unavailable */ }
+  // redraw instantly, also while paused or after game over
+  if (current) draw();
+  if (next) drawNext();
+}
+
+skinSelect.addEventListener('change', () => {
+  applySkin(skinSelect.value);
+  skinSelect.blur();
+});
+// While the select has focus, game keys must not change the skin (arrows) or open the
+// dropdown (Space): cancel the select's default action, drop focus and let the key
+// bubble to the game handler so it moves/pauses as usual.
+const SKIN_GAME_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'KeyX', 'KeyP'];
+skinSelect.addEventListener('keydown', e => {
+  if (!SKIN_GAME_KEYS.includes(e.code)) return;
+  e.preventDefault();
+  skinSelect.blur();
+});
+
+applySkin(loadSkinName());
+
+// ---- /Skins ----
+
+function drawBlock(context, x, y, colorIndex, size, alpha) {
+  if (!colorIndex) return;
+  const color = activeSkin.colors[colorIndex];
+  if (!color) return;
+  const a = alpha ?? 1;
+  context.save();
+  context.globalAlpha = a;
+  activeSkin.drawBlock(context, x * size, y * size, size, color, a);
+  context.restore();
 }
 
 function drawGrid() {
-  ctx.strokeStyle = '#22222e';
+  ctx.strokeStyle = activeSkin.gridColor;
   ctx.lineWidth = 0.5;
   for (let c = 1; c < COLS; c++) {
     ctx.beginPath();
@@ -186,7 +327,8 @@ function drawGrid() {
 }
 
 function draw() {
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = activeSkin.boardBg;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
   drawGrid();
 
   // board
@@ -209,7 +351,8 @@ function draw() {
 
 function drawNext() {
   const NB = 30;
-  nextCtx.clearRect(0, 0, nextCanvas.width, nextCanvas.height);
+  nextCtx.fillStyle = activeSkin.boardBg;
+  nextCtx.fillRect(0, 0, nextCanvas.width, nextCanvas.height);
   const shape = next.shape;
   const offX = Math.floor((4 - shape[0].length) / 2);
   const offY = Math.floor((4 - shape.length) / 2);
