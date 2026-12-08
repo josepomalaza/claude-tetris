@@ -65,6 +65,28 @@ function intervalForLevel(lvl) {
   return Math.max(100, 1000 - (lvl - 1) * 90);
 }
 
+// ---- Records: estado y elementos ----
+const RECORDS_KEY = 'tetris-records';
+const MAX_RECORDS = 5;
+const NAME_MAX = 12;
+const DEFAULT_NAME = 'Jugador';
+
+const startBtn = document.getElementById('start-btn');
+const recordsPanel = document.getElementById('records-panel');
+const recordsBody = document.getElementById('records-body');
+const recordsStats = document.getElementById('records-stats');
+const newRecordMsg = document.getElementById('new-record-msg');
+const recordForm = document.getElementById('record-form');
+const recordName = document.getElementById('record-name');
+const resetRecordsBtn = document.getElementById('reset-records-btn');
+
+let started = false;      // false hasta pulsar "Jugar": las teclas no mueven piezas
+let combo = 0;            // bloqueos consecutivos que limpian ≥1 línea
+let maxCombo = 0;         // mejor combo de la partida actual
+let records = null;       // { top, bestCombo, maxLines } en memoria
+let pendingRecord = false; // la partida terminada entra en el top y aún no se guardó
+let highlightIndex = -1;  // fila resaltada en la tabla (récord recién guardado)
+
 function createBoard() {
   return Array.from({ length: ROWS }, () => new Array(COLS).fill(0));
 }
@@ -135,6 +157,7 @@ function clearLines() {
     dropInterval = intervalForLevel(level);
     updateHUD();
   }
+  return cleared;
 }
 
 function ghostY() {
@@ -162,7 +185,8 @@ function softDrop() {
 
 function lockPiece() {
   merge();
-  clearLines();
+  const cleared = clearLines();
+  updateCombo(cleared); // ---- Records: combo (antes de spawn, que puede terminar la partida)
   spawn();
 }
 
@@ -301,7 +325,15 @@ function applySkin(name) {
   try { localStorage.setItem(SKIN_STORAGE_KEY, name); } catch (err) { /* storage unavailable */ }
   // redraw instantly, also while paused or after game over
   if (current) draw();
+  else drawEmptyBoard();
   if (next) drawNext();
+}
+
+// Tablero vacío con el fondo y la rejilla de la skin (pantalla de inicio).
+function drawEmptyBoard() {
+  ctx.fillStyle = activeSkin.boardBg;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  drawGrid();
 }
 
 skinSelect.addEventListener('change', () => {
@@ -404,6 +436,7 @@ function endGame() {
   cancelAnimationFrame(animId);
   overlayTitle.textContent = 'GAME OVER';
   overlayScore.textContent = `Puntuación: ${score.toLocaleString()}`;
+  showGameOverRecords(); // ---- Records
   overlay.classList.remove('hidden');
 }
 
@@ -467,6 +500,8 @@ function loop(ts) {
 }
 
 function init() {
+  // ---- Records: Reiniciar sin pulsar Guardar no pierde el récord (antes de borrar score/lines/level)
+  if (pendingRecord) commitRecord();
   board = createBoard();
   score = 0;
   lines = 0;
@@ -477,6 +512,11 @@ function init() {
   dropInterval = intervalForLevel(level);
   dropAccum = 0;
   lastTime = performance.now();
+  // ---- Records: reinicio de estado por partida ----
+  started = true;
+  combo = 0;
+  maxCombo = 0;
+  hideRecordsUI();
   next = randomPiece();
   spawn();
   updateHUD();
@@ -487,6 +527,14 @@ function init() {
 }
 
 document.addEventListener('keydown', e => {
+  // ---- Records: no tratar teclas escritas en el campo de nombre ni antes de empezar
+  const tag = e.target && e.target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA') {
+    // Una tecla mantenida desde la partida (autorrepetición) no debe escribirse en el nombre
+    if (e.repeat) e.preventDefault();
+    return;
+  }
+  if (!started) return;
   const isPauseKey = (e.code === 'KeyP' && !e.ctrlKey && !e.metaKey && !e.altKey) ||
     (e.code === 'Escape' && e.target !== startLevelSelect); // Esc en el selector solo cierra su lista
   if (isPauseKey) {
@@ -541,4 +589,220 @@ startLevelSelect.addEventListener('change', () => {
   if (lvl >= 1 && lvl <= 10) startLevel = lvl;
 });
 
-init();
+
+// ---- Records ----
+// Funciones puras (sin DOM ni localStorage): normalizeRecords, recordQualifies,
+// insertRecord, sanitizeName.
+
+function toNonNegInt(v) {
+  return Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
+}
+
+function sanitizeName(name) {
+  const clean = String(name ?? '').trim().slice(0, NAME_MAX);
+  return clean || DEFAULT_NAME;
+}
+
+// Valida y repara cualquier valor leído de localStorage.
+function normalizeRecords(data) {
+  const out = { top: [], bestCombo: 0, maxLines: 0 };
+  if (!data || typeof data !== 'object') return out;
+  if (Array.isArray(data.top)) {
+    out.top = data.top
+      .filter(r => r && typeof r === 'object' && Number.isFinite(r.score) && r.score >= 0)
+      .map(r => ({
+        name: sanitizeName(r.name),
+        score: Math.floor(r.score),
+        lines: toNonNegInt(r.lines),
+        level: Math.max(1, toNonNegInt(r.level)),
+        date: typeof r.date === 'string' ? r.date : '',
+      }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, MAX_RECORDS);
+  }
+  out.bestCombo = toNonNegInt(data.bestCombo);
+  out.maxLines = toNonNegInt(data.maxLines);
+  return out;
+}
+
+// ¿Entra esta puntuación en el top? (Con empate frente al último, no entra.)
+function recordQualifies(recs, pts) {
+  if (!(pts > 0)) return false;
+  if (recs.top.length < MAX_RECORDS) return true;
+  return pts > recs.top[recs.top.length - 1].score;
+}
+
+// Inserta en orden descendente y recorta a MAX_RECORDS. Devuelve la posición o -1.
+function insertRecord(recs, entry) {
+  recs.top.push(entry);
+  recs.top.sort((a, b) => b.score - a.score); // sort estable: a igual puntuación, el anterior queda arriba
+  recs.top = recs.top.slice(0, MAX_RECORDS);
+  return recs.top.indexOf(entry);
+}
+
+// Acceso a localStorage (puede fallar en file://, modo privado o JSON corrupto).
+// Devuelve null si no se pudo leer, para conservar la copia en memoria.
+function loadRecords() {
+  try {
+    const raw = localStorage.getItem(RECORDS_KEY);
+    return normalizeRecords(raw ? JSON.parse(raw) : null);
+  } catch (err) {
+    return null;
+  }
+}
+
+// Relee antes de modificar: otra pestaña puede haber guardado records entretanto.
+function refreshRecords() {
+  records = loadRecords() || records || normalizeRecords(null);
+}
+
+function saveRecords() {
+  try {
+    localStorage.setItem(RECORDS_KEY, JSON.stringify(records));
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+function updateCombo(cleared) {
+  combo = cleared > 0 ? combo + 1 : 0;
+  if (combo > maxCombo) maxCombo = combo;
+}
+
+function setVisible(el, visible) {
+  el.classList.toggle('is-hidden', !visible);
+}
+
+function renderRecords() {
+  recordsBody.replaceChildren();
+  if (!records.top.length) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 5;
+    td.className = 'records-empty';
+    td.textContent = 'Sin records todavía';
+    tr.appendChild(td);
+    recordsBody.appendChild(tr);
+  }
+  records.top.forEach((r, i) => {
+    const tr = document.createElement('tr');
+    if (i === highlightIndex) tr.className = 'highlight';
+    [i + 1, r.name, r.score.toLocaleString(), r.lines, r.level].forEach(val => {
+      const td = document.createElement('td');
+      td.textContent = String(val); // textContent: el nombre nunca se interpreta como HTML
+      tr.appendChild(td);
+    });
+    if (r.date) tr.title = r.date;
+    recordsBody.appendChild(tr);
+  });
+
+  let stats = `Mejor combo: ${records.bestCombo} · Líneas máx.: ${records.maxLines}`;
+  if (gameOver) stats = `Combo de la partida: ${maxCombo} · ` + stats;
+  recordsStats.textContent = stats;
+}
+
+function hideRecordsUI() {
+  pendingRecord = false;
+  highlightIndex = -1;
+  setVisible(recordsPanel, false);
+  setVisible(startBtn, false);
+  setVisible(restartBtn, true);
+  // Que un botón con foco no reciba Espacio/Enter durante la partida
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+}
+
+function showStartScreen() {
+  started = false;
+  gameOver = false;
+  highlightIndex = -1;
+  pendingRecord = false;
+  drawEmptyBoard();
+  overlayTitle.textContent = 'TETRIS';
+  overlayScore.textContent = '';
+  setVisible(newRecordMsg, false);
+  setVisible(recordForm, false);
+  setVisible(recordsPanel, true);
+  setVisible(startBtn, true);
+  setVisible(restartBtn, false);
+  renderRecords();
+  overlay.classList.remove('hidden');
+  startBtn.focus();
+}
+
+function showGameOverRecords() {
+  refreshRecords();
+  // Estadísticas globales: se actualizan siempre, entre o no en el top
+  records.bestCombo = Math.max(records.bestCombo, maxCombo);
+  records.maxLines = Math.max(records.maxLines, lines);
+  saveRecords();
+
+  highlightIndex = -1;
+  setVisible(recordsPanel, true);
+  setVisible(startBtn, false);
+  setVisible(restartBtn, true);
+  offerRecordIfQualifies();
+  renderRecords();
+  if (pendingRecord) {
+    recordName.focus();
+    recordName.select();
+  }
+}
+
+// Muestra el aviso + campo de nombre si la partida terminada entra en el top.
+function offerRecordIfQualifies() {
+  pendingRecord = recordQualifies(records, score);
+  if (pendingRecord) {
+    const pos = records.top.filter(r => r.score >= score).length + 1;
+    newRecordMsg.textContent = `¡Nuevo récord! Entras en el puesto #${pos}`;
+  }
+  setVisible(newRecordMsg, pendingRecord);
+  setVisible(recordForm, pendingRecord);
+}
+
+// Inserta la partida terminada en el top y la persiste. Devuelve true si se guardó en localStorage.
+function commitRecord() {
+  pendingRecord = false;
+  refreshRecords();
+  const entry = {
+    name: sanitizeName(recordName.value),
+    score,
+    lines,
+    level,
+    date: new Date().toISOString().slice(0, 10),
+  };
+  highlightIndex = insertRecord(records, entry);
+  return saveRecords();
+}
+
+function submitRecord() {
+  if (!pendingRecord) return;
+  const saved = commitRecord();
+  if (highlightIndex < 0) newRecordMsg.textContent = 'Otra pestaña guardó puntuaciones más altas';
+  else if (saved) newRecordMsg.textContent = `Récord guardado en el puesto #${highlightIndex + 1}`;
+  else newRecordMsg.textContent = 'No se pudo guardar en este navegador (solo durante esta sesión)';
+  setVisible(recordForm, false);
+  renderRecords();
+  restartBtn.focus();
+}
+
+recordForm.addEventListener('submit', e => {
+  e.preventDefault(); // Enter en el campo también guarda, sin recargar la página
+  submitRecord();
+});
+
+startBtn.addEventListener('click', init);
+
+resetRecordsBtn.addEventListener('click', () => {
+  if (!confirm('¿Seguro que quieres borrar todos los records? Esta acción no se puede deshacer.')) return;
+  records = normalizeRecords(null);
+  highlightIndex = -1;
+  saveRecords();
+  // En el Game Over, la partida terminada puede entrar ahora en la tabla vacía
+  if (gameOver) offerRecordIfQualifies();
+  else setVisible(newRecordMsg, false);
+  renderRecords();
+});
+
+records = loadRecords() || normalizeRecords(null);
+showStartScreen();
